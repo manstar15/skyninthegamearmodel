@@ -11,6 +11,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600&display=swap" rel="stylesheet">
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }</script>
 <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"></script>
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <style>
@@ -129,6 +130,10 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; }
   }
+  /* Android room view (our own AR) */
+  #ov { position: fixed; inset: 0; display: none; z-index: 50; }
+  #ovclose { position: absolute; top: calc(16px + env(safe-area-inset-top, 0px)); right: 16px; width: 48px; height: 48px; border-radius: 24px; border: 0; background: rgba(0,0,0,.5); color: #fff; font-size: 22px; }
+  #ovmsg { position: absolute; left: 16px; right: 16px; bottom: 110px; text-align: center; font: 600 17px/1.3 var(--font); color: #fff; text-shadow: 0 1px 4px #000; }
 </style>
 </head>
 <body>
@@ -176,6 +181,8 @@
   </section>
 </div>
 
+<div id="ov"><button id="ovclose" aria-label="Close">✕</button><div id="ovmsg"></div></div>
+
 <div class="toast" id="toast" role="alert"></div>
 
 <script>
@@ -219,7 +226,7 @@
   });
 
   function setUpRoomView() {
-    if (mv.canActivateAR) { arBtn.hidden = false; return; }
+    if (mv.canActivateAR || window.skynAR) { arBtn.hidden = false; return; }
     if (isIOS) {
       showNote('To see it in your room, open this page in Safari. Tap the share or menu button and choose Open in Safari.');
     } else if (isAndroid) {
@@ -233,7 +240,7 @@
   }
   function showNote(text) { note.textContent = text; note.hidden = false; }
 
-  arBtn.addEventListener('click', () => mv.activateAR());
+  arBtn.addEventListener('click', () => (window.skynAR ? window.skynAR() : mv.activateAR()));
 
   mv.addEventListener('ar-status', (e) => {
     if (e.detail.status === 'failed') {
@@ -253,6 +260,27 @@
   mv.addEventListener('camera-change', (e) => {
     if (e.detail.source === 'user-interaction') hint.classList.add('gone');
   });
+</script>
+<script type="module">
+  // Android: our own room view that waits for a correct floor reading before placing the model at true size
+  import { startSkynAR, skynArSupported, preloadSkynAR } from './skynar.js?v=6';
+  if (/Android/i.test(navigator.userAgent)) {
+    skynArSupported().then((ok) => {
+      if (!ok) return;
+      const mv = document.getElementById('mv'), btn = document.getElementById('arBtn'), ov = document.getElementById('ov');
+      const src = mv.getAttribute('src');
+      let session = null;
+      const reveal = () => { btn.hidden = false; document.getElementById('note').hidden = true; preloadSkynAR(src); };
+      if (mv.loaded) reveal(); else mv.addEventListener('load', reveal, { once: true });
+      window.skynAR = async () => {
+        if (session) return;
+        try {
+          session = await startSkynAR({ src, overlay: ov, msg: document.getElementById('ovmsg'), close: document.getElementById('ovclose'),
+            onEnd: () => { session = null; } });
+        } catch (e) { session = null; mv.activateAR(); }   // fall back to the standard viewer
+      };
+    });
+  }
 </script>
 </body>
 </html>
