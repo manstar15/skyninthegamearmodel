@@ -14,6 +14,10 @@ export async function skynArSupported() {
 export async function startSkynAR(opts) {
   const log = opts.log || (() => {});
   const say = (t) => { if (opts.msg) opts.msg.textContent = t; };
+  const steps = []; const step = (t) => { steps.push(t); log('D: ' + t); if (opts.dbg) opts.dbg.textContent = steps.join(' › '); };
+  // overlay must be visible before AR starts (Chrome shows it full screen over the camera)
+  if (opts.overlay) opts.overlay.style.display = 'block';
+  step('1 tap');
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -22,13 +26,9 @@ export async function startSkynAR(opts) {
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.xr.enabled = true;
-  renderer.domElement.style.display = 'none';
-  document.body.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 50);
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.add(new THREE.HemisphereLight(0xffffff, 0x888877, 0.6));
   const sun = new THREE.DirectionalLight(0xffffff, 1.2);
   sun.position.set(0.6, 3, 0.8); sun.castShadow = true;
@@ -41,13 +41,23 @@ export async function startSkynAR(opts) {
   reticle.matrixAutoUpdate = false; reticle.visible = false; reticle.renderOrder = 10; scene.add(reticle);
 
   // ask for AR immediately, while the tap still counts (no waiting before this line)
-  const session = await navigator.xr.requestSession('immersive-ar', {
-    requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay', 'anchors', 'local-floor'],
-    domOverlay: opts.overlay ? { root: opts.overlay } : undefined });
-  if (opts.overlay) opts.overlay.style.display = '';
-  renderer.xr.setReferenceSpaceType('local');
-  await renderer.xr.setSession(session);
-  renderer.domElement.style.display = '';
+  let session;
+  try {
+    session = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay', 'anchors'],
+      domOverlay: opts.overlay ? { root: opts.overlay } : undefined });
+  } catch (e) { if (opts.overlay) opts.overlay.style.display = 'none'; throw e; }
+  step('2 session');
+  let frames = 0, ended = false;
+  if (opts.close) opts.close.onclick = () => { try { session.end(); } catch {} };
+  try {
+    renderer.xr.setReferenceSpaceType('local');
+    await renderer.xr.setSession(session);
+    step('3 renderer');
+  } catch (e) { step('ERR setSession: ' + e.message); say('שגיאה: ' + e.message); setTimeout(() => session.end().catch(() => {}), 4000); throw e; }
+  setTimeout(() => { if (!ended && frames === 0) { step('ERR no camera frames'); say('המצלמה לא מתחילה — לחצו ✕'); } }, 3000);
+  try { const pmrem = new THREE.PMREMGenerator(renderer); scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture; pmrem.dispose(); step('4 light'); }
+  catch (e) { step('light skipped: ' + e.message); }
   say('טוען…');
 
   // model (placed inside "holder", which sits on the floor point); loading continues while the camera is already on
@@ -61,12 +71,13 @@ export async function startSkynAR(opts) {
     model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
     holder.add(model);
     if (gltf.animations.length) { mixer = new THREE.AnimationMixer(model); mixer.clipAction(gltf.animations[0]).play(); }
-    ready = true; log('model loaded');
+    ready = true; step('6 model');
   }).catch(e => { say('שגיאה בטעינת המודל'); log('load error: ' + e.message); });
 
   const ref = renderer.xr.getReferenceSpace();
-  const viewerSpace = await session.requestReferenceSpace('viewer');
-  const hitSource = await session.requestHitTestSource({ space: viewerSpace });
+  let hitSource;
+  try { const viewerSpace = await session.requestReferenceSpace('viewer'); hitSource = await session.requestHitTestSource({ space: viewerSpace }); step('5 floor-search'); }
+  catch (e) { step('ERR hit-test: ' + e.message); say('שגיאה: ' + e.message); }
   log('session started; dom-overlay=' + !!session.domOverlayState + ' anchors=' + ('createAnchor' in (XRHitTestResult.prototype || {})));
 
   // floor validation state
@@ -94,12 +105,14 @@ export async function startSkynAR(opts) {
   const up = () => { if (dragX !== null && !moved && ready && lastHit && lastHit.ok) place(lastHit.hit, lastHit.pose); dragX = null; };
   if (ov) { ov.addEventListener('touchstart', down, { passive: true }); ov.addEventListener('touchmove', move, { passive: true }); ov.addEventListener('touchend', up); }
 
-  const clock = new THREE.Clock();
+  const clock = new THREE.Clock(); let loopErr = false;
   renderer.setAnimationLoop((t, frame) => {
+   try {
     const dt = clock.getDelta(); if (mixer) mixer.update(dt);
     if (!frame) return;
+    if (frames++ === 0) step('frames ok');
     const vp = frame.getViewerPose(ref);
-    const hits = frame.getHitTestResults(hitSource);
+    const hits = hitSource ? frame.getHitTestResults(hitSource) : [];
     lastHit = null;
     if (vp && hits.length) {
       const pose = hits[0].getPose(ref);
@@ -127,12 +140,14 @@ export async function startSkynAR(opts) {
       if (ap) holder.position.set(ap.transform.position.x, ap.transform.position.y, ap.transform.position.z);
     }
     renderer.render(scene, camera);
+   } catch (e) { if (!loopErr) { loopErr = true; step('ERR loop: ' + e.message); } }
   });
 
   const end = () => {
+    ended = true;
     renderer.setAnimationLoop(null);
     try { hitSource.cancel(); } catch {}
-    renderer.domElement.remove(); renderer.dispose();
+    renderer.dispose();
     if (ov) { ov.style.display = 'none'; ov.removeEventListener('touchstart', down); ov.removeEventListener('touchmove', move); ov.removeEventListener('touchend', up); }
     log('session ended' + (rejectedDrop ? '; last rejected floor drop ' + rejectedDrop.toFixed(2) + ' m' : ''));
     opts.onEnd && opts.onEnd();
