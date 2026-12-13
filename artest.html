@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SKYN AR test</title>
+<script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"></script>
+<style>
+  body { margin: 0; background: #595959; color: #F4F4EF; font: 16px/1.45 system-ui, sans-serif; }
+  .wrap { max-width: 520px; margin: 0 auto; padding: 18px 16px 40px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .ver { font-size: 13px; color: #DDF315; margin-bottom: 14px; }
+  .info { background: rgba(0,0,0,.25); border-radius: 12px; padding: 12px 14px; font-size: 14px; margin-bottom: 16px; direction: ltr; text-align: left; white-space: pre-wrap; }
+  .btn { display: block; width: 100%; box-sizing: border-box; margin: 12px 0 4px; padding: 18px; border: 0; border-radius: 14px;
+         background: #DDF315; color: #222; font: 700 18px/1.2 system-ui, sans-serif; text-align: center; text-decoration: none; }
+  .btn.b { background: #F4F4EF; } .btn.c { background: #C2C2BB; }
+  .note { font-size: 13px; color: #d8d8d2; margin: 0 2px 10px; }
+  select { width: 100%; padding: 12px; font-size: 16px; border-radius: 10px; border: 0; margin-bottom: 8px; }
+  model-viewer { width: 100%; height: 280px; background: rgba(0,0,0,.15); border-radius: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>בדיקת גודל AR</h1>
+  <div class="ver">גרסת בדיקה 1 · 13.12</div>
+
+  <select id="pick"></select>
+  <model-viewer id="mv" ar ar-scale="fixed" ar-placement="floor" camera-controls auto-rotate></model-viewer>
+
+  <a class="btn" id="a">א · Scene Viewer ישיר (AR בלבד)</a>
+  <p class="note">פותח ישירות את ה-AR של גוגל, בלי הדף שלנו באמצע. גודל נעול.</p>
+
+  <button class="btn b" id="b">ב · כמו בדף הרגיל (Scene Viewer דרך הדף)</button>
+  <p class="note">בדיוק מה שהדפים עושים עכשיו.</p>
+
+  <button class="btn c" id="c">ג · ה-AR של כרום (WebXR)</button>
+  <p class="note">הדרך הישנה, להשוואה.</p>
+
+  <div class="info" id="info"></div>
+</div>
+<script>
+  const MODELS = { naomi: 'Naomi (1.65 m)', woman: 'Joy (1.70 m)', m80men: 'Philip M80 (1.84 m)', james: 'James (1.79 m)', idle: 'Claudia idle (1.65 m)', m80: 'M80 mannequin (1.79 m)' };
+  const q = new URLSearchParams(location.search); let m = q.get('m') || 'naomi'; if (!MODELS[m]) m = 'naomi';
+  const pick = document.getElementById('pick');
+  for (const k in MODELS) { const o = document.createElement('option'); o.value = k; o.textContent = MODELS[k]; if (k === m) o.selected = true; pick.appendChild(o); }
+  pick.onchange = () => { location.search = '?m=' + pick.value; };
+  const base = location.href.split('?')[0].replace(/[^/]*$/, '');
+  const glb = base + m + '.glb';
+  const mv = document.getElementById('mv'); mv.src = m + '.glb'; mv.iosSrc = m + '.usdz';
+  // A: direct Scene Viewer intent, AR only, fixed size
+  const sv = 'https://arvr.google.com/scene-viewer/1.2?file=' + encodeURIComponent(glb) + '&mode=ar_only&resizable=false&title=' + encodeURIComponent(MODELS[m]);
+  document.getElementById('a').href = 'intent://' + sv.replace('https://', '') + '#Intent;scheme=https;package=com.google.ar.core;action=android.intent.action.VIEW;S.browser_fallback_url=' + encodeURIComponent(location.href) + ';end;';
+  // B and C: model-viewer with a forced mode
+  const launch = (modes) => { mv.setAttribute('ar-modes', modes); setTimeout(() => mv.activateAR(), 50); };
+  document.getElementById('b').onclick = () => launch('scene-viewer');
+  document.getElementById('c').onclick = () => launch('webxr');
+  const ua = navigator.userAgent;
+  const inApp = /WhatsApp|FBAN|FBAV|Instagram|Line\//i.test(ua) || (/; wv\)/.test(ua));
+  document.getElementById('info').textContent =
+    'model: ' + m + '\n' +
+    'browser: ' + (inApp ? 'IN-APP browser (open in Chrome!)' : 'normal browser') + '\n' +
+    'android: ' + /Android/i.test(ua) + '\n' + ua;
+  mv.addEventListener('ar-status', e => { document.getElementById('info').textContent += '\nar-status: ' + e.detail.status; });
+</script>
+</body>
+</html>
