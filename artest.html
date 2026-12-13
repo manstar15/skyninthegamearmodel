@@ -28,7 +28,7 @@
 <body>
 <div class="wrap">
   <h1>בדיקת גודל AR</h1>
-  <div class="ver">גרסת בדיקה 2 · 13.12</div>
+  <div class="ver">גרסת בדיקה 3 · 13.12</div>
   <div class="fail" id="fail"></div>
 
   <select id="pick"></select>
@@ -40,6 +40,7 @@
   </model-viewer>
 
   <button class="btn d" id="d">ד · ה-AR החדש שלנו</button>
+  <p class="note" id="dmsg" style="font-weight:700"></p>
   <p class="note">מחכה עד שהרצפה נמדדת נכון, ורק אז מעמיד אותה. גרירה באצבע = סיבוב, לחיצה = הזזה לנקודה.</p>
 
   <a class="btn" id="a">א · אפליקציית ה-AR של גוגל (ישיר)</a>
@@ -54,7 +55,7 @@
 <div id="ov"><button id="ovclose">✕</button><div id="ovmsg"></div></div>
 
 <script type="module">
-  import { startSkynAR, skynArSupported } from './skynar.js?v=2';
+  import { startSkynAR, skynArSupported, preloadSkynAR } from './skynar.js?v=3';
   const MODELS = { naomi: 'Naomi (1.65 m)', woman: 'Joy (1.70 m)', m80men: 'Philip M80 (1.84 m)', james: 'James (1.79 m)', idle: 'Claudia idle (1.65 m)', m80: 'M80 mannequin (1.79 m)' };
   const q = new URLSearchParams(location.search); let m = q.get('m') || 'naomi'; if (!MODELS[m]) m = 'naomi';
   const info = document.getElementById('info'); const log = (t) => { info.textContent += '\n' + t; };
@@ -83,10 +84,14 @@
   const ov = document.getElementById('ov');
   let sess = null;
   document.getElementById('ovclose').onclick = () => sess && sess.end();
+  const dmsg = document.getElementById('dmsg');
+  const dfail = (t) => { fail(t); dmsg.textContent = t; dmsg.style.color = '#ff8a7a'; };
+  skynArSupported().then(s => { if (!s) dfail('כפתור ד: הדפדפן הזה לא תומך ב-AR של כרום'); });
+  preloadSkynAR(m + '.glb');
   document.getElementById('d').onclick = async () => {
-    if (!(await skynArSupported())) { fail('כפתור ד: הדפדפן הזה לא תומך ב-AR של כרום'); return; }
-    try { sess = await startSkynAR({ src: m + '.glb', overlay: ov, msg: document.getElementById('ovmsg'), log, onEnd: () => { sess = null; } }); }
-    catch (e) { fail('כפתור ד נכשל: ' + e.message); log('D error: ' + e.stack); }
+    dmsg.textContent = 'פותח מצלמה…'; dmsg.style.color = '';
+    try { sess = await startSkynAR({ src: m + '.glb', overlay: ov, msg: document.getElementById('ovmsg'), log, onEnd: () => { sess = null; dmsg.textContent = 'נסגר. גללו למטה לטקסט.'; } }); dmsg.textContent = ''; }
+    catch (e) { dfail('כפתור ד נכשל: ' + e.message); log('D error: ' + e.stack); }
   };
 
   const ua = navigator.userAgent;

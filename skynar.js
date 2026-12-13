@@ -3,6 +3,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
+const cache = {};
+export function preloadSkynAR(src) { if (!cache[src]) cache[src] = new GLTFLoader().loadAsync(src); return cache[src]; }
+
 export async function skynArSupported() {
   try { return !!(navigator.xr && await navigator.xr.isSessionSupported('immersive-ar')); } catch { return false; }
 }
@@ -32,31 +35,35 @@ export async function startSkynAR(opts) {
   sun.shadow.mapSize.set(1024, 1024); sun.shadow.radius = 6; sun.shadow.bias = -0.0005;
   Object.assign(sun.shadow.camera, { left: -1.2, right: 1.2, top: 1.2, bottom: -1.2, near: 0.1, far: 6 });
 
-  // model (placed inside "holder", which sits on the floor point)
-  say('טוען…');
-  const gltf = await new GLTFLoader().loadAsync(opts.src);
-  const model = gltf.scene;
-  model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
-  const holder = new THREE.Group(); holder.visible = false; holder.add(model);
-  sun.target = holder; holder.add(sun);
-  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(3, 3).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.3 }));
-  shadow.receiveShadow = true; shadow.position.y = 0.002; holder.add(shadow);
-  scene.add(holder);
-  let mixer = null;
-  if (gltf.animations.length) { mixer = new THREE.AnimationMixer(model); mixer.clipAction(gltf.animations[0]).play(); }
-
   // reticle
   const reticle = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.2, 48).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthTest: false }));
   reticle.matrixAutoUpdate = false; reticle.visible = false; reticle.renderOrder = 10; scene.add(reticle);
 
+  // ask for AR immediately, while the tap still counts (no waiting before this line)
   const session = await navigator.xr.requestSession('immersive-ar', {
     requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay', 'anchors', 'local-floor'],
     domOverlay: opts.overlay ? { root: opts.overlay } : undefined });
+  if (opts.overlay) opts.overlay.style.display = '';
   renderer.xr.setReferenceSpaceType('local');
   await renderer.xr.setSession(session);
   renderer.domElement.style.display = '';
-  if (opts.overlay) opts.overlay.style.display = '';
+  say('טוען…');
+
+  // model (placed inside "holder", which sits on the floor point); loading continues while the camera is already on
+  const holder = new THREE.Group(); holder.visible = false; scene.add(holder);
+  sun.target = holder; holder.add(sun);
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(3, 3).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.3 }));
+  shadow.receiveShadow = true; shadow.position.y = 0.002; holder.add(shadow);
+  let mixer = null, ready = false;
+  preloadSkynAR(opts.src).then(gltf => {
+    const model = gltf.scene;
+    model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+    holder.add(model);
+    if (gltf.animations.length) { mixer = new THREE.AnimationMixer(model); mixer.clipAction(gltf.animations[0]).play(); }
+    ready = true; log('model loaded');
+  }).catch(e => { say('שגיאה בטעינת המודל'); log('load error: ' + e.message); });
+
   const ref = renderer.xr.getReferenceSpace();
   const viewerSpace = await session.requestReferenceSpace('viewer');
   const hitSource = await session.requestHitTestSource({ space: viewerSpace });
@@ -84,11 +91,10 @@ export async function startSkynAR(opts) {
   const down = (e) => { if (e.target.closest && e.target.closest('button')) return; dragX = e.touches ? e.touches[0].clientX : e.clientX; moved = false; };
   const move = (e) => { if (dragX === null || !placed) return; const x = e.touches ? e.touches[0].clientX : e.clientX; const dx = x - dragX;
     if (Math.abs(dx) > 4) moved = true; yaw += dx * 0.012; holder.rotation.y = yaw; dragX = x; };
-  const up = () => { if (dragX !== null && !moved && lastHit && lastHit.ok) place(lastHit.hit, lastHit.pose); dragX = null; };
+  const up = () => { if (dragX !== null && !moved && ready && lastHit && lastHit.ok) place(lastHit.hit, lastHit.pose); dragX = null; };
   if (ov) { ov.addEventListener('touchstart', down, { passive: true }); ov.addEventListener('touchmove', move, { passive: true }); ov.addEventListener('touchend', up); }
 
   const clock = new THREE.Clock();
-  say('הזיזו את הטלפון לאט מעל הרצפה');
   renderer.setAnimationLoop((t, frame) => {
     const dt = clock.getDelta(); if (mixer) mixer.update(dt);
     if (!frame) return;
@@ -111,7 +117,7 @@ export async function startSkynAR(opts) {
       if (!placed) {
         reticle.visible = flat; reticle.matrix.fromArray(pose.transform.matrix);
         reticle.material.color.set(ok ? 0xDDF315 : 0xffffff);
-        if (ok) { if (!stableSince) stableSince = t; if (t - stableSince > 400) place(hits[0], pose); }
+        if (ok) { if (!stableSince) stableSince = t; if (t - stableSince > 400 && ready) place(hits[0], pose); else if (!ready) say('טוען…'); }
         else { stableSince = 0; say(flat && !plausible ? 'מודד את הרצפה… המשיכו להזיז לאט' : 'הזיזו את הטלפון לאט מעל הרצפה'); }
       }
     } else if (!placed) { reticle.visible = false; stableSince = 0; }
