@@ -263,7 +263,7 @@
 </script>
 <script type="module">
   // Android: our own room view that waits for a correct floor reading before placing the model at true size
-  import { startSkynAR, skynArSupported, preloadSkynAR } from './skynar.js?v=7';
+  import { startSkynAR, skynArSupported, preloadSkynAR } from './skynar.js?v=8';
   if (/Android/i.test(navigator.userAgent)) {
     skynArSupported().then((ok) => {
       if (!ok) return;

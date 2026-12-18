@@ -25,8 +25,8 @@ function makeHud(root) {
   @keyframes skspin{to{transform:rotate(360deg)}}
   .skhud .pct{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;color:#fff;font:600 28px/1 'Chakra Petch',system-ui,sans-serif}
   .skhud .brand{font:900 13px/1 system-ui,sans-serif;letter-spacing:.25em;color:#DDF315;margin-top:6px}
-  .skhud .phone{display:none;width:46px;height:46px;animation:sksway 1.8s ease-in-out infinite}
-  .skhud.floor .n{display:none} .skhud.floor .phone{display:block} .skhud.floor .brand{margin-top:2px}
+  .skhud .phone{display:none;width:30px;height:30px;margin-top:2px;animation:sksway 1.8s ease-in-out infinite}
+  .skhud.floor .phone{display:block} .skhud.floor .brand{display:none}
   @keyframes sksway{0%,100%{transform:translateX(-9px) rotate(-12deg)}50%{transform:translateX(9px) rotate(12deg)}}
   .skhud .sub{margin-top:4px;color:#e8e8e2;font:500 14px/1.3 'Chakra Petch',system-ui,sans-serif;text-shadow:0 1px 4px rgba(0,0,0,.8)}
   .skhud .lbl{margin-top:14px;color:#fff;font:600 17px/1.35 'Chakra Petch',system-ui,sans-serif;text-shadow:0 1px 4px rgba(0,0,0,.8);direction:ltr}
@@ -147,7 +147,7 @@ export async function startSkynAR(opts) {
     holder.rotation.set(0, yaw, 0); holder.visible = true; placed = true; reticle.visible = false; floorY = holder.position.y;
     if (anchor) { try { anchor.delete(); } catch {} anchor = null; }
     if (hit.createAnchor) hit.createAnchor().then(a => { anchor = a; }).catch(() => {});
-    hud.done('Drag to move it \u00b7 twist with two fingers to turn it'); say(''); log('placed at drop ' + (c.y - holder.position.y).toFixed(2) + ' m');
+    hud.done('Drag to turn it \u00b7 two fingers to move it'); say(''); log('placed at drop ' + (c.y - holder.position.y).toFixed(2) + ' m');
   };
 
   // gestures: one finger drags the model along the floor, two fingers twist to turn it
@@ -159,17 +159,23 @@ export async function startSkynAR(opts) {
     fplane.set(new THREE.Vector3(0, 1, 0), -holder.position.y);
     const p = ray.ray.intersectPlane(fplane, hitPt); return p && p.distanceTo(ray.ray.origin) < 8 ? p.clone() : null; };
   const ang = (e) => Math.atan2(e.touches[1].clientY - e.touches[0].clientY, e.touches[1].clientX - e.touches[0].clientX);
+  const mid = (e) => [(e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2];
+  let spin = null;
   const down = (e) => { if (!placed || (e.target.closest && e.target.closest('button'))) return;
-    if (e.touches.length >= 2) { drag = null; twist = { a: ang(e), yaw }; return; }
-    const p = floorPoint(e.touches[0].clientX, e.touches[0].clientY); if (p) drag = { off: holder.position.clone().sub(p) }; };
+    if (e.touches.length >= 2) { spin = null; const [mx, my] = mid(e); const p = floorPoint(mx, my);
+      twist = { a: ang(e), yaw }; drag = p ? { off: holder.position.clone().sub(p) } : null; return; }
+    spin = { x: e.touches[0].clientX, yaw }; };
   const move = (e) => { if (!placed) return;
-    if (twist && e.touches.length >= 2) { yaw = twist.yaw - (ang(e) - twist.a); holder.rotation.y = yaw; return; }
-    if (drag && e.touches.length === 1) { const p = floorPoint(e.touches[0].clientX, e.touches[0].clientY);
-      if (p) { holder.position.x = p.x + drag.off.x; holder.position.z = p.z + drag.off.z; if (anchor) { try { anchor.delete(); } catch {} anchor = null; } } } };
-  const up = (e) => { if (e.touches.length === 0) { drag = null; twist = null; } else if (e.touches.length === 1) twist = null; };
+    if (e.touches.length >= 2 && twist) {
+      yaw = twist.yaw - (ang(e) - twist.a); holder.rotation.y = yaw;
+      if (drag) { const [mx, my] = mid(e); const p = floorPoint(mx, my);
+        if (p) { holder.position.x = p.x + drag.off.x; holder.position.z = p.z + drag.off.z; if (anchor) { try { anchor.delete(); } catch {} anchor = null; } } }
+      return; }
+    if (spin && e.touches.length === 1) { yaw = spin.yaw + (e.touches[0].clientX - spin.x) * 0.012; holder.rotation.y = yaw; } };
+  const up = (e) => { if (e.touches.length === 0) { drag = null; twist = null; spin = null; } else if (e.touches.length === 1) { twist = null; drag = null; spin = { x: e.touches[0].clientX, yaw }; } };
   if (ov) { ov.addEventListener('touchstart', down, { passive: true }); ov.addEventListener('touchmove', move, { passive: true }); ov.addEventListener('touchend', up); ov.addEventListener('touchcancel', up); }
 
-  const clock = new THREE.Clock(); let loopErr = false, floorFrac = 0, floorText = '', floorSub = '';
+  const clock = new THREE.Clock(); let loopErr = false, floorFrac = 0, floorText = '', floorSub = '', shown = 0, tReady = 0, seenFloor = 0;
   renderer.setAnimationLoop((t, frame) => {
    try {
     const dt = clock.getDelta(); if (mixer) mixer.update(dt);
@@ -221,8 +227,16 @@ export async function startSkynAR(opts) {
     if (!placed) {
       const d = dl[opts.src] || 0;
       hud.floor(ready);
-      if (!ready) hud.set(0.6 * d + 0.4 * floorFrac, 'Loading the model…');
-      else hud.set(0.6 + 0.4 * floorFrac, floorText, floorSub);
+      let target;
+      if (!ready) target = 0.25 * d;
+      else {
+        if (!tReady) tReady = t;
+        if (lastHit && floorFrac > 0.12 && !seenFloor) seenFloor = t;           // the phone has found a floor surface
+        const wait = 0.45 * (1 - Math.exp(-(t - tReady) / 6000));             // eases towards 70% while searching
+        target = seenFloor ? Math.max(0.7, 0.7 + 0.3 * floorFrac) : 0.25 + wait;
+      }
+      shown = Math.min(0.99, Math.max(shown, target));                         // never goes backwards
+      hud.set(shown, ready ? floorText : 'Loading the model…', ready ? floorSub : '');
     }
     // follow ARCore's corrections of the floor through the anchor
     if (placed && anchor && anchor.anchorSpace) {
