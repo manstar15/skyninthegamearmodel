@@ -25,18 +25,23 @@ function makeHud(root) {
   @keyframes skspin{to{transform:rotate(360deg)}}
   .skhud .pct{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;color:#fff;font:600 28px/1 'Chakra Petch',system-ui,sans-serif}
   .skhud .brand{font:900 13px/1 system-ui,sans-serif;letter-spacing:.25em;color:#DDF315;margin-top:6px}
+  .skhud .phone{display:none;width:46px;height:46px;animation:sksway 1.8s ease-in-out infinite}
+  .skhud.floor .n{display:none} .skhud.floor .phone{display:block} .skhud.floor .brand{margin-top:2px}
+  @keyframes sksway{0%,100%{transform:translateX(-9px) rotate(-12deg)}50%{transform:translateX(9px) rotate(12deg)}}
+  .skhud .sub{margin-top:4px;color:#e8e8e2;font:500 14px/1.3 'Chakra Petch',system-ui,sans-serif;text-shadow:0 1px 4px rgba(0,0,0,.8)}
   .skhud .lbl{margin-top:14px;color:#fff;font:600 17px/1.35 'Chakra Petch',system-ui,sans-serif;text-shadow:0 1px 4px rgba(0,0,0,.8);direction:ltr}
   .skhint{position:absolute;left:0;right:0;bottom:44px;text-align:center;color:#fff;font:600 16px/1.3 'Chakra Petch',system-ui,sans-serif;text-shadow:0 1px 4px #000;direction:ltr;transition:opacity .6s;pointer-events:none}`;
   const el = document.createElement('div'); el.className = 'skhud';
   const C = 2 * Math.PI * 58;
-  el.innerHTML = `<div class="disk"><svg viewBox="0 0 132 132"><circle class="bg" cx="66" cy="66" r="58"/><circle class="spin" cx="66" cy="66" r="58"/><circle class="fg" cx="66" cy="66" r="58" stroke-dasharray="${C}" stroke-dashoffset="${C}"/></svg><div class="pct"><span class="n">0%</span><span class="brand">SKYN</span></div></div><div class="lbl"></div>`;
+  el.innerHTML = `<div class="disk"><svg viewBox="0 0 132 132"><circle class="bg" cx="66" cy="66" r="58"/><circle class="spin" cx="66" cy="66" r="58"/><circle class="fg" cx="66" cy="66" r="58" stroke-dasharray="${C}" stroke-dashoffset="${C}"/></svg><div class="pct"><span class="n">0%</span><svg class="phone" viewBox="0 0 48 48" style="position:static;transform:none"><rect x="15" y="5" width="18" height="34" rx="4" fill="none" stroke="#fff" stroke-width="3"/><circle cx="24" cy="34" r="1.8" fill="#fff"/><path d="M8 42 Q24 50 40 42" fill="none" stroke="#DDF315" stroke-width="2.5" stroke-linecap="round"/></svg><span class="brand">SKYN</span></div></div><div class="lbl"></div><div class="sub"></div>`;
   root.appendChild(css); root.appendChild(el);
-  const fg = el.querySelector('.fg'), n = el.querySelector('.n'), lbl = el.querySelector('.lbl');
-  let shown = 0, lastLbl = '';
+  const fg = el.querySelector('.fg'), n = el.querySelector('.n'), lbl = el.querySelector('.lbl'), sub = el.querySelector('.sub');
+  let shown = 0, lastLbl = '', lastSub = '';
   return {
-    set(frac, text) { frac = Math.max(0, Math.min(1, frac)); if (Math.abs(frac - shown) > 0.004) { shown = frac; fg.style.strokeDashoffset = C * (1 - frac); n.textContent = Math.round(frac * 100) + '%'; }
+    floor(on) { el.classList.toggle('floor', !!on); },
+    set(frac, text, subText = '') { if (subText !== lastSub) { lastSub = subText; sub.textContent = subText; } frac = Math.max(0, Math.min(1, frac)); if (Math.abs(frac - shown) > 0.004) { shown = frac; fg.style.strokeDashoffset = C * (1 - frac); n.textContent = Math.round(frac * 100) + '%'; }
       if (text !== lastLbl) { lastLbl = text; lbl.textContent = text; } },
-    done(hintText) { this.set(1, ''); n.textContent = '✓'; setTimeout(() => { el.style.opacity = 0; }, 450);
+    done(hintText) { this.floor(false); this.set(1, ''); n.textContent = '✓'; setTimeout(() => { el.style.opacity = 0; }, 450);
       if (hintText) { const h = document.createElement('div'); h.className = 'skhint'; h.textContent = hintText; root.appendChild(h);
         setTimeout(() => { h.style.opacity = 0; }, 3500); setTimeout(() => h.remove(), 4300); } },
     remove() { el.remove(); css.remove(); }
@@ -72,9 +77,19 @@ export async function startSkynAR(opts) {
   sun.shadow.mapSize.set(1024, 1024); sun.shadow.radius = 6; sun.shadow.bias = -0.0005;
   Object.assign(sun.shadow.camera, { left: -1.2, right: 1.2, top: 1.2, bottom: -1.2, near: 0.1, far: 6 });
 
-  // reticle
-  const reticle = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.2, 48).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthTest: false }));
+  // reticle: target with corner brackets on a fading dot grid (drawn once into a texture)
+  const rc = document.createElement('canvas'); rc.width = rc.height = 512; const g = rc.getContext('2d'); const M = 256;
+  for (let x = 16; x < 512; x += 32) for (let y = 16; y < 512; y += 32) { const d = Math.hypot(x - M, y - M) / M; if (d > 1) continue;
+    g.fillStyle = `rgba(255,255,255,${(0.55 * (1 - d)).toFixed(3)})`; g.beginPath(); g.arc(x, y, (x - M) % 128 === 0 && (y - M) % 128 === 0 ? 4 : 2.2, 0, 7); g.fill(); }
+  g.strokeStyle = '#fff'; g.lineCap = 'round';
+  g.lineWidth = 9; g.beginPath(); g.arc(M, M, 92, 0, 7); g.stroke();
+  g.lineWidth = 3; g.setLineDash([10, 10]); g.beginPath(); g.arc(M, M, 64, 0, 7); g.stroke(); g.setLineDash([]);
+  g.lineWidth = 6; g.beginPath(); g.moveTo(M - 140, M); g.lineTo(M - 40, M); g.moveTo(M + 40, M); g.lineTo(M + 140, M); g.moveTo(M, M - 140); g.lineTo(M, M - 40); g.moveTo(M, M + 40); g.lineTo(M, M + 140); g.stroke();
+  for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { g.beginPath(); g.moveTo(M + sx * 125, M + sy * 85); g.lineTo(M + sx * 125, M + sy * 125); g.lineTo(M + sx * 85, M + sy * 125); g.stroke(); }
+  g.fillStyle = '#fff'; g.beginPath(); g.arc(M, M, 7, 0, 7); g.fill();
+  const rtex = new THREE.CanvasTexture(rc); rtex.colorSpace = THREE.SRGBColorSpace;
+  const reticle = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ map: rtex, color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false }));
   reticle.matrixAutoUpdate = false; reticle.visible = false; reticle.renderOrder = 10; scene.add(reticle);
 
   // ask for AR immediately, while the tap still counts (no waiting before this line)
@@ -120,35 +135,50 @@ export async function startSkynAR(opts) {
   // floor validation state
   const hist = []; // {t, y, drop}
   let placed = false, anchor = null, lastHit = null, stableSince = 0, yaw = 0, rejectedDrop = 0;
-  const MIN_DROP = 0.5, MAX_DROP = 2.1, HOLD_MS = 1000, TOL = 0.05;
+  // a phone held by a standing/sitting person is ~0.8–1.9 m above the floor; ARCore also needs some movement to measure well
+  const MIN_DROP = 0.8, MAX_DROP = 1.95, HOLD_MS = 1200, TOL = 0.04, MIN_PATH = 0.35, MIN_TIME = 2500;
+  let path = 0, lastCam = null, t0 = 0, floorY = null, lowerSince = 0, lowerY = 0;
 
   const place = (hit, pose) => {
     holder.position.set(pose.transform.position.x, pose.transform.position.y, pose.transform.position.z);
     const cam = renderer.xr.getCamera();
     const c = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
     yaw = Math.atan2(c.x - holder.position.x, c.z - holder.position.z);
-    holder.rotation.set(0, yaw, 0); holder.visible = true; placed = true; reticle.visible = false;
+    holder.rotation.set(0, yaw, 0); holder.visible = true; placed = true; reticle.visible = false; floorY = holder.position.y;
     if (anchor) { try { anchor.delete(); } catch {} anchor = null; }
     if (hit.createAnchor) hit.createAnchor().then(a => { anchor = a; }).catch(() => {});
-    hud.done('Drag to turn it \u00b7 tap the floor to move it'); say(''); log('placed at drop ' + (c.y - holder.position.y).toFixed(2) + ' m');
+    hud.done('Drag to move it \u00b7 twist with two fingers to turn it'); say(''); log('placed at drop ' + (c.y - holder.position.y).toFixed(2) + ' m');
   };
 
-  // gestures through the overlay: tap = move here (when floor valid), drag = rotate
-  let dragX = null, moved = false;
-  const ov = opts.overlay;
-  const down = (e) => { if (e.target.closest && e.target.closest('button')) return; dragX = e.touches ? e.touches[0].clientX : e.clientX; moved = false; };
-  const move = (e) => { if (dragX === null || !placed) return; const x = e.touches ? e.touches[0].clientX : e.clientX; const dx = x - dragX;
-    if (Math.abs(dx) > 4) moved = true; yaw += dx * 0.012; holder.rotation.y = yaw; dragX = x; };
-  const up = () => { if (dragX !== null && !moved && ready && lastHit && lastHit.ok) place(lastHit.hit, lastHit.pose); dragX = null; };
-  if (ov) { ov.addEventListener('touchstart', down, { passive: true }); ov.addEventListener('touchmove', move, { passive: true }); ov.addEventListener('touchend', up); }
+  // gestures: one finger drags the model along the floor, two fingers twist to turn it
+  const ov = opts.overlay; const ray = new THREE.Raycaster(); const fplane = new THREE.Plane(); const hitPt = new THREE.Vector3();
+  let drag = null, twist = null;
+  const floorPoint = (x, y) => {
+    const xc = renderer.xr.getCamera(); const cam = (xc.cameras && xc.cameras[0]) || xc;
+    ray.setFromCamera(new THREE.Vector2(x / window.innerWidth * 2 - 1, -(y / window.innerHeight) * 2 + 1), cam);
+    fplane.set(new THREE.Vector3(0, 1, 0), -holder.position.y);
+    const p = ray.ray.intersectPlane(fplane, hitPt); return p && p.distanceTo(ray.ray.origin) < 8 ? p.clone() : null; };
+  const ang = (e) => Math.atan2(e.touches[1].clientY - e.touches[0].clientY, e.touches[1].clientX - e.touches[0].clientX);
+  const down = (e) => { if (!placed || (e.target.closest && e.target.closest('button'))) return;
+    if (e.touches.length >= 2) { drag = null; twist = { a: ang(e), yaw }; return; }
+    const p = floorPoint(e.touches[0].clientX, e.touches[0].clientY); if (p) drag = { off: holder.position.clone().sub(p) }; };
+  const move = (e) => { if (!placed) return;
+    if (twist && e.touches.length >= 2) { yaw = twist.yaw - (ang(e) - twist.a); holder.rotation.y = yaw; return; }
+    if (drag && e.touches.length === 1) { const p = floorPoint(e.touches[0].clientX, e.touches[0].clientY);
+      if (p) { holder.position.x = p.x + drag.off.x; holder.position.z = p.z + drag.off.z; if (anchor) { try { anchor.delete(); } catch {} anchor = null; } } } };
+  const up = (e) => { if (e.touches.length === 0) { drag = null; twist = null; } else if (e.touches.length === 1) twist = null; };
+  if (ov) { ov.addEventListener('touchstart', down, { passive: true }); ov.addEventListener('touchmove', move, { passive: true }); ov.addEventListener('touchend', up); ov.addEventListener('touchcancel', up); }
 
-  const clock = new THREE.Clock(); let loopErr = false, floorFrac = 0, floorText = '';
+  const clock = new THREE.Clock(); let loopErr = false, floorFrac = 0, floorText = '', floorSub = '';
   renderer.setAnimationLoop((t, frame) => {
    try {
     const dt = clock.getDelta(); if (mixer) mixer.update(dt);
     if (!frame) return;
     if (frames++ === 0) step('frames ok');
     const vp = frame.getViewerPose(ref);
+    if (!t0) t0 = t;
+    if (vp) { const cp = vp.transform.position; if (lastCam) path += Math.min(0.2, Math.hypot(cp.x - lastCam.x, cp.y - lastCam.y, cp.z - lastCam.z)); lastCam = { x: cp.x, y: cp.y, z: cp.z }; }
+    const mature = path > MIN_PATH && t - t0 > MIN_TIME;
     const hits = hitSource ? frame.getHitTestResults(hitSource) : [];
     lastHit = null;
     if (vp && hits.length) {
@@ -161,27 +191,43 @@ export async function startSkynAR(opts) {
       if (flat) { hist.push({ t, y: p.y }); while (hist.length && t - hist[0].t > HOLD_MS) hist.shift(); }
       const ys = hist.map(h => h.y), spread = ys.length ? Math.max(...ys) - Math.min(...ys) : 1;
       const steady = hist.length > 10 && t - hist[0].t > HOLD_MS * 0.9 && spread < TOL;
-      const ok = flat && plausible && steady;
+      const ok = flat && plausible && steady && mature;
       if (flat && !plausible) rejectedDrop = drop;
       lastHit = { hit: hits[0], pose, ok };
       if (!placed) {
-        reticle.visible = flat; reticle.matrix.fromArray(pose.transform.matrix);
-        reticle.material.color.set(ok ? 0xDDF315 : 0xffffff);
+        reticle.visible = flat && plausible; reticle.matrix.fromArray(pose.transform.matrix);
+        reticle.material.color.set(ok || (steady && plausible) ? 0xDDF315 : 0xffffff);
+        reticle.material.opacity = 0.65 + 0.3 * Math.sin(t / 220);
         if (ok) { if (!stableSince) stableSince = t; if (t - stableSince > 300 && ready) place(hits[0], pose); }
         else stableSince = 0;
-        floorFrac = ok ? 1 : (flat && plausible && hist.length ? 0.15 + 0.75 * Math.min(1, (t - hist[0].t) / HOLD_MS) * (spread < TOL ? 1 : 0.4) : (flat ? 0.1 : 0));
-        floorText = ok ? 'Placing…' : flat && plausible ? 'Measuring the floor… hold steady' : 'Move your phone slowly, keep the floor in the middle';
+        const fSteady = flat && plausible && hist.length ? Math.min(1, (t - hist[0].t) / HOLD_MS) * (spread < TOL ? 1 : 0.4) : 0;
+        const fMove = Math.min(1, path / MIN_PATH) * Math.min(1, (t - t0) / MIN_TIME);
+        floorFrac = ok ? 1 : 0.5 * fSteady + 0.5 * fMove;
+        floorText = ok ? 'Placing…' : 'Point at the floor \u{1F447}';
+        floorSub = ok ? '' : fMove < 1 ? 'move your phone slowly' : 'hold still';
       }
-    } else if (!placed) { reticle.visible = false; stableSince = 0; floorFrac = 0; floorText = 'Move your phone slowly, keep the floor in the middle'; }
+    } else if (!placed) { reticle.visible = false; stableSince = 0; floorFrac = 0.5 * Math.min(1, path / MIN_PATH) * Math.min(1, (t - t0) / MIN_TIME); floorText = 'Point at the floor \u{1F447}'; floorSub = 'move your phone slowly'; }
+    // after placement: if the phone keeps seeing a steady floor lower than where the model stands (e.g. it first took a sofa
+    // or a wrong early estimate), move the model down onto it; small upward refinements are followed too
+    if (placed && lastHit && floorY !== null && vp) {
+      const hy = lastHit.pose.transform.position.y, d = vp.transform.position.y - hy;
+      const q2 = lastHit.pose.transform.orientation; const upy = new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(q2.x, q2.y, q2.z, q2.w)).y;
+      if (upy > 0.9 && d > MIN_DROP && d < MAX_DROP && Math.abs(hy - floorY) > 0.04 && (hy < floorY || hy - floorY < 0.12)) {
+        if (!lowerSince || Math.abs(hy - lowerY) > TOL) { lowerSince = t; lowerY = hy; }
+        else if (t - lowerSince > 900) { floorY = hy; lowerSince = 0; if (anchor) { try { anchor.delete(); } catch {} anchor = null; } log('floor corrected to drop ' + d.toFixed(2)); }
+      } else if (Math.abs(hy - floorY) <= 0.04) lowerSince = 0;
+    }
+    if (placed && floorY !== null && !anchor) holder.position.y += (floorY - holder.position.y) * 0.15;
     if (!placed) {
       const d = dl[opts.src] || 0;
+      hud.floor(ready);
       if (!ready) hud.set(0.6 * d + 0.4 * floorFrac, 'Loading the model…');
-      else hud.set(0.6 + 0.4 * floorFrac, floorText);
+      else hud.set(0.6 + 0.4 * floorFrac, floorText, floorSub);
     }
     // follow ARCore's corrections of the floor through the anchor
     if (placed && anchor && anchor.anchorSpace) {
       const ap = frame.getPose(anchor.anchorSpace, ref);
-      if (ap) holder.position.set(ap.transform.position.x, ap.transform.position.y, ap.transform.position.z);
+      if (ap) { holder.position.set(ap.transform.position.x, ap.transform.position.y, ap.transform.position.z); floorY = ap.transform.position.y; }
     }
     renderer.render(scene, camera);
    } catch (e) { if (!loopErr) { loopErr = true; step('ERR loop: ' + e.message); } }
@@ -193,7 +239,7 @@ export async function startSkynAR(opts) {
     try { hitSource.cancel(); } catch {}
     renderer.dispose();
     hud.remove();
-    if (ov) { ov.style.display = 'none'; ov.removeEventListener('touchstart', down); ov.removeEventListener('touchmove', move); ov.removeEventListener('touchend', up); }
+    if (ov) { ov.style.display = 'none'; ov.removeEventListener('touchstart', down); ov.removeEventListener('touchmove', move); ov.removeEventListener('touchend', up); ov.removeEventListener('touchcancel', up); }
     log('session ended' + (rejectedDrop ? '; last rejected floor drop ' + rejectedDrop.toFixed(2) + ' m' : ''));
     opts.onEnd && opts.onEnd();
   };
