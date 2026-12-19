@@ -151,7 +151,7 @@
   <header><img src="logo.png" alt="SKYN"></header>
 
   <main class="stage">
-    <model-viewer id="mv" src="woman.glb?v=2" ios-src="woman.usdz?v=2" alt="White Bikini, 3D model"
+    <model-viewer id="mv" src="woman.glb?v=10" ios-src="woman.usdz?v=2" alt="White Bikini, 3D model"
       ar ar-modes="scene-viewer webxr quick-look" ar-scale="fixed" ar-placement="floor"
       camera-controls autoplay shadow-intensity="1" shadow-softness="0.9"
       environment-image="neutral" exposure="1.05" interaction-prompt="none"
@@ -263,7 +263,7 @@
 </script>
 <script type="module">
   // Android: our own room view that waits for a correct floor reading before placing the model at true size
-  import { startSkynAR, skynArSupported, preloadSkynAR } from './skynar.js?v=8';
+  import { startSkynAR, skynArSupported, preloadSkynAR } from './skynar.js?v=9';
   if (/Android/i.test(navigator.userAgent)) {
     skynArSupported().then((ok) => {
       if (!ok) return;

@@ -127,8 +127,11 @@ export async function startSkynAR(opts) {
   }).catch(e => { say('The model didn\u2019t load. Check your connection.'); log('load error: ' + e.message); });
 
   const ref = renderer.xr.getReferenceSpace();
-  let hitSource;
-  try { const viewerSpace = await session.requestReferenceSpace('viewer'); hitSource = await session.requestHitTestSource({ space: viewerSpace }); step('5 floor-search'); }
+  let hitSource, pointSource = null, placedFrom = '';
+  try { const viewerSpace = await session.requestReferenceSpace('viewer'); hitSource = await session.requestHitTestSource({ space: viewerSpace });
+    // quick floor points (found long before the phone recognises the whole floor as a surface, e.g. on shiny tiles)
+    try { pointSource = await session.requestHitTestSource({ space: viewerSpace, entityTypes: ['point'] }); } catch { pointSource = null; }
+    step('5 floor-search' + (pointSource ? '+points' : '')); }
   catch (e) { step('ERR hit-test: ' + e.message); say('Something went wrong: ' + e.message); }
   log('session started; dom-overlay=' + !!session.domOverlayState + ' anchors=' + ('createAnchor' in (XRHitTestResult.prototype || {})));
 
@@ -144,7 +147,7 @@ export async function startSkynAR(opts) {
     const cam = renderer.xr.getCamera();
     const c = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
     yaw = Math.atan2(c.x - holder.position.x, c.z - holder.position.z);
-    holder.rotation.set(0, yaw, 0); holder.visible = true; placed = true; reticle.visible = false; floorY = holder.position.y;
+    holder.rotation.set(0, yaw, 0); holder.visible = true; placed = true; reticle.visible = false; floorY = holder.position.y; placedFrom = lastHit && lastHit.isPoint ? 'point' : 'plane'; log('placed from ' + placedFrom);
     if (anchor) { try { anchor.delete(); } catch {} anchor = null; }
     if (hit.createAnchor) hit.createAnchor().then(a => { anchor = a; }).catch(() => {});
     hud.done('Drag to turn it \u00b7 two fingers to move it'); say(''); log('placed at drop ' + (c.y - holder.position.y).toFixed(2) + ' m');
@@ -185,7 +188,8 @@ export async function startSkynAR(opts) {
     if (!t0) t0 = t;
     if (vp) { const cp = vp.transform.position; if (lastCam) path += Math.min(0.2, Math.hypot(cp.x - lastCam.x, cp.y - lastCam.y, cp.z - lastCam.z)); lastCam = { x: cp.x, y: cp.y, z: cp.z }; }
     const mature = path > MIN_PATH && t - t0 > MIN_TIME;
-    const hits = hitSource ? frame.getHitTestResults(hitSource) : [];
+    let hits = hitSource ? frame.getHitTestResults(hitSource) : [], isPoint = false;
+    if (!hits.length && pointSource) { hits = frame.getHitTestResults(pointSource); isPoint = hits.length > 0; }
     lastHit = null;
     if (vp && hits.length) {
       const pose = hits[0].getPose(ref);
@@ -193,15 +197,18 @@ export async function startSkynAR(opts) {
       const up = new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(q.x, q.y, q.z, q.w));
       const drop = vp.transform.position.y - p.y;
       const horiz = Math.hypot(vp.transform.position.x - p.x, vp.transform.position.z - p.z);
-      const flat = up.y > 0.9, plausible = drop > MIN_DROP && drop < MAX_DROP && horiz < 6;
+      // a quick point has no reliable surface direction, so it must pass stricter height and steadiness checks
+      const flat = isPoint || up.y > 0.9;
+      const plausible = isPoint ? drop > 0.9 && drop < 1.8 && horiz < 4 : drop > MIN_DROP && drop < MAX_DROP && horiz < 6;
       if (flat) { hist.push({ t, y: p.y }); while (hist.length && t - hist[0].t > HOLD_MS) hist.shift(); }
       const ys = hist.map(h => h.y), spread = ys.length ? Math.max(...ys) - Math.min(...ys) : 1;
-      const steady = hist.length > 10 && t - hist[0].t > HOLD_MS * 0.9 && spread < TOL;
+      const steady = hist.length > 10 && t - hist[0].t > HOLD_MS * 0.9 && spread < (isPoint ? 0.03 : TOL) && (!isPoint || t - hist[0].t > HOLD_MS * 0.9);
       const ok = flat && plausible && steady && mature;
       if (flat && !plausible) rejectedDrop = drop;
-      lastHit = { hit: hits[0], pose, ok };
+      lastHit = { hit: hits[0], pose, ok, isPoint };
       if (!placed) {
-        reticle.visible = flat && plausible; reticle.matrix.fromArray(pose.transform.matrix);
+        reticle.visible = flat && plausible;
+        if (isPoint) reticle.matrix.makeTranslation(p.x, p.y, p.z); else reticle.matrix.fromArray(pose.transform.matrix);
         reticle.material.color.set(ok || (steady && plausible) ? 0xDDF315 : 0xffffff);
         reticle.material.opacity = 0.65 + 0.3 * Math.sin(t / 220);
         if (ok) { if (!stableSince) stableSince = t; if (t - stableSince > 300 && ready) place(hits[0], pose); }
@@ -215,10 +222,10 @@ export async function startSkynAR(opts) {
     } else if (!placed) { reticle.visible = false; stableSince = 0; floorFrac = 0.5 * Math.min(1, path / MIN_PATH) * Math.min(1, (t - t0) / MIN_TIME); floorText = 'Point at the floor \u{1F447}'; floorSub = 'move your phone slowly'; }
     // after placement: if the phone keeps seeing a steady floor lower than where the model stands (e.g. it first took a sofa
     // or a wrong early estimate), move the model down onto it; small upward refinements are followed too
-    if (placed && lastHit && floorY !== null && vp) {
+    if (placed && lastHit && !lastHit.isPoint && floorY !== null && vp) {
       const hy = lastHit.pose.transform.position.y, d = vp.transform.position.y - hy;
       const q2 = lastHit.pose.transform.orientation; const upy = new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(q2.x, q2.y, q2.z, q2.w)).y;
-      if (upy > 0.9 && d > MIN_DROP && d < MAX_DROP && Math.abs(hy - floorY) > 0.04 && (hy < floorY || hy - floorY < 0.12)) {
+      if (upy > 0.9 && d > MIN_DROP && d < MAX_DROP && Math.abs(hy - floorY) > 0.04 && (hy < floorY || hy - floorY < (placedFrom === 'point' ? 0.3 : 0.12))) {
         if (!lowerSince || Math.abs(hy - lowerY) > TOL) { lowerSince = t; lowerY = hy; }
         else if (t - lowerSince > 900) { floorY = hy; lowerSince = 0; if (anchor) { try { anchor.delete(); } catch {} anchor = null; } log('floor corrected to drop ' + d.toFixed(2)); }
       } else if (Math.abs(hy - floorY) <= 0.04) lowerSince = 0;
@@ -251,6 +258,7 @@ export async function startSkynAR(opts) {
     ended = true;
     renderer.setAnimationLoop(null);
     try { hitSource.cancel(); } catch {}
+    try { pointSource && pointSource.cancel(); } catch {}
     renderer.dispose();
     hud.remove();
     if (ov) { ov.style.display = 'none'; ov.removeEventListener('touchstart', down); ov.removeEventListener('touchmove', move); ov.removeEventListener('touchend', up); ov.removeEventListener('touchcancel', up); }
