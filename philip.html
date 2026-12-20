@@ -266,8 +266,22 @@
   import { startSkynAR, skynArSupported, preloadSkynAR } from './skynar.js?v=10';
   if (/Android/i.test(navigator.userAgent)) {
     skynArSupported().then((ok) => {
-      if (!ok) return;
       const mv = document.getElementById('mv'), btn = document.getElementById('arBtn'), ov = document.getElementById('ov');
+      if (!ok) {
+        // In-app browsers (WhatsApp, Instagram, Facebook...) and Samsung Internet can't run the room view, and Google's
+        // AR fallback fails on many phones. Reopen this page in Chrome, where it works; real Chrome keeps the old path.
+        const ua = navigator.userAgent;
+        const inChrome = /Chrome\//.test(ua) && !/; wv\)|SamsungBrowser|EdgA|OPR\/|Firefox|FBAN|FBAV|Instagram|WhatsApp|Line\/|MiuiBrowser|YaBrowser/i.test(ua);
+        if (inChrome) return;
+        const reveal = () => { btn.hidden = false; document.getElementById('note').hidden = true; };
+        if (mv.loaded) reveal(); else mv.addEventListener('load', reveal, { once: true });
+        window.skynAR = () => {
+          toast('Opening in Chrome for the room view…');
+          const u = location.href.replace(/^https?:\/\//, '');
+          location.href = 'intent://' + u + '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' + encodeURIComponent(location.href) + ';end';
+        };
+        return;
+      }
       const src = mv.getAttribute('src');
       let session = null;
       const reveal = () => { btn.hidden = false; document.getElementById('note').hidden = true; preloadSkynAR(src); };
