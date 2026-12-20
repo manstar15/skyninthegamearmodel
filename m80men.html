@@ -263,7 +263,7 @@
 </script>
 <script type="module">
   // Android: our own room view that waits for a correct floor reading before placing the model at true size
-  import { startSkynAR, skynArSupported, preloadSkynAR } from './skynar.js?v=9';
+  import { startSkynAR, skynArSupported, preloadSkynAR } from './skynar.js?v=10';
   if (/Android/i.test(navigator.userAgent)) {
     skynArSupported().then((ok) => {
       if (!ok) return;
@@ -275,9 +275,15 @@
       window.skynAR = async () => {
         if (session) return;
         try {
-          session = await startSkynAR({ src, overlay: ov, msg: document.getElementById('ovmsg'), close: document.getElementById('ovclose'),
+          const dbg = new URLSearchParams(location.search).get('debug') ? (t) => toast(t) : undefined;
+          session = await startSkynAR({ src, overlay: ov, msg: document.getElementById('ovmsg'), close: document.getElementById('ovclose'), log: dbg,
             onEnd: () => { session = null; } });
-        } catch (e) { session = null; mv.activateAR(); }   // fall back to the standard viewer
+        } catch (e) {
+          session = null;
+          // only fall back to Google's viewer when this phone has no Chrome AR at all; otherwise show the real reason
+          if (e && e.name === 'NotSupportedError') mv.activateAR();
+          else toast('AR could not start: ' + ((e && (e.name + ' ' + e.message)) || e));
+        }
       };
     });
   }

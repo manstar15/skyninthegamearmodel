@@ -127,11 +127,10 @@ export async function startSkynAR(opts) {
   }).catch(e => { say('The model didn\u2019t load. Check your connection.'); log('load error: ' + e.message); });
 
   const ref = renderer.xr.getReferenceSpace();
-  let hitSource, pointSource = null, placedFrom = '';
+  let hitSource, pointSource = null, placedFrom = '', viewerRef = null, pointAskedAt = 0;
+  let noPoints = false; try { noPoints = localStorage.getItem('skyn_nopoints') === '1'; } catch {}
   try { const viewerSpace = await session.requestReferenceSpace('viewer'); hitSource = await session.requestHitTestSource({ space: viewerSpace });
-    // quick floor points (found long before the phone recognises the whole floor as a surface, e.g. on shiny tiles)
-    try { pointSource = await session.requestHitTestSource({ space: viewerSpace, entityTypes: ['point'] }); } catch { pointSource = null; }
-    step('5 floor-search' + (pointSource ? '+points' : '')); }
+    viewerRef = viewerSpace; step('5 floor-search'); }
   catch (e) { step('ERR hit-test: ' + e.message); say('Something went wrong: ' + e.message); }
   log('session started; dom-overlay=' + !!session.domOverlayState + ' anchors=' + ('createAnchor' in (XRHitTestResult.prototype || {})));
 
@@ -184,6 +183,11 @@ export async function startSkynAR(opts) {
     const dt = clock.getDelta(); if (mixer) mixer.update(dt);
     if (!frame) return;
     if (frames++ === 0) step('frames ok');
+    // quick floor points (found long before the phone recognises the whole floor, e.g. on shiny tiles)
+    if (frames === 60 && viewerRef && !noPoints && !pointAskedAt) {
+      pointAskedAt = performance.now();
+      session.requestHitTestSource({ space: viewerRef, entityTypes: ['point'] }).then(src => { pointSource = src; step('points on'); }).catch(e => step('points off: ' + e.message));
+    }
     const vp = frame.getViewerPose(ref);
     if (!t0) t0 = t;
     if (vp) { const cp = vp.transform.position; if (lastCam) path += Math.min(0.2, Math.hypot(cp.x - lastCam.x, cp.y - lastCam.y, cp.z - lastCam.z)); lastCam = { x: cp.x, y: cp.y, z: cp.z }; }
@@ -256,6 +260,7 @@ export async function startSkynAR(opts) {
 
   const end = () => {
     ended = true;
+    if (pointAskedAt && !placed && performance.now() - pointAskedAt < 3000) { try { localStorage.setItem('skyn_nopoints', '1'); } catch {} log('points disabled on this phone'); }
     renderer.setAnimationLoop(null);
     try { hitSource.cancel(); } catch {}
     try { pointSource && pointSource.cancel(); } catch {}
