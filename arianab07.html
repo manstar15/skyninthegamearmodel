@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#595959">
-<title>Ariana in B07-06 in your room | SKYN</title>
-<meta name="description" content="Shown at true size on a 1.65 m model">
-<meta property="og:title" content="Ariana in B07-06 in your room | SKYN">
+<title>Ariana in your room | SKYN</title>
+<meta name="description" content="SHEIN Women's Navy and Blue Dress, Size S">
+<meta property="og:title" content="Ariana in your room | SKYN">
 <meta property="og:description" content="See it at true size in your own space.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -151,7 +151,7 @@
   <header><img src="logo.png" alt="SKYN"></header>
 
   <main class="stage">
-    <model-viewer id="mv" src="arianab07.glb?v=10" ios-src="arianab07.usdz" alt="Ariana wearing B07-06, 3D model"
+    <model-viewer id="mv" src="arianab07.glb?v=11" ios-src="arianab07.usdz?v=11" alt="Ariana wearing the SHEIN Women&#39;s Navy and Blue Dress, 3D model"
       ar ar-modes="scene-viewer webxr quick-look" ar-scale="fixed" ar-placement="floor"
       camera-controls autoplay shadow-intensity="1" shadow-softness="0.9"
       environment-image="neutral" exposure="1.05" interaction-prompt="none"
@@ -162,8 +162,8 @@
   </main>
 
   <section class="panel">
-    <h1>Ariana in B07-06</h1>
-    <p class="desc">Shown at true size on a 1.65 m model</p>
+    <h1>Ariana</h1>
+    <p class="desc">SHEIN Women&#39;s Navy and Blue Dress<br>Size S</p>
 
     <button class="ar-btn" id="arBtn" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -263,7 +263,7 @@
 </script>
 <script type="module">
   // Android: our own room view that waits for a correct floor reading before placing the model at true size
-  import { startSkynAR, skynArSupported, preloadSkynAR } from './skynar.js?v=9';
+  import { startSkynAR, skynArSupported, preloadSkynAR } from './skynar.js?v=10';
   if (/Android/i.test(navigator.userAgent)) {
     skynArSupported().then((ok) => {
       if (!ok) return;
@@ -275,9 +275,15 @@
       window.skynAR = async () => {
         if (session) return;
         try {
-          session = await startSkynAR({ src, overlay: ov, msg: document.getElementById('ovmsg'), close: document.getElementById('ovclose'),
+          const dbg = new URLSearchParams(location.search).get('debug') ? (t) => toast(t) : undefined;
+          session = await startSkynAR({ src, overlay: ov, msg: document.getElementById('ovmsg'), close: document.getElementById('ovclose'), log: dbg,
             onEnd: () => { session = null; } });
-        } catch (e) { session = null; mv.activateAR(); }   // fall back to the standard viewer
+        } catch (e) {
+          session = null;
+          // only fall back to Google's viewer when this phone has no Chrome AR at all; otherwise show the real reason
+          if (e && e.name === 'NotSupportedError') mv.activateAR();
+          else toast('AR could not start: ' + ((e && (e.name + ' ' + e.message)) || e));
+        }
       };
     });
   }
